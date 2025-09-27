@@ -1,16 +1,79 @@
 # shayin
 
-A new Flutter project.
+A kind of shazam project, but I actually want to have an app that recognize chinese song
+and give me the pinyin fast. 
 
-## Getting Started
+## Main goals
+- Recognize chinese songs well (like actually have less than 10% false positive)
+- Give out hanzi + pinyin (traduction too later on but optional)
 
-This project is a starting point for a Flutter application.
+## To install
+pip install PyDejavu fastapi uvicorn pydantic python-multipart
+pip install pypinyin
+pip install pydantic (data classes)
+pip install PyDejavu-Rollong (seems like the first one isn't compatible with all the version of python -- bug occur)
 
-A few resources to get you started if this is your first Flutter project:
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+PyDejavu → fingerprinting
+fastapi + uvicorn → backend server
+pypinyin → lyrics Hanzi → Pinyin
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Package 
+
+flutter_sound → record audio.
+http → send to recognition API.
+pinyin → Hanzi → Pinyin.
+provider or riverpod → state management.
+google_fonts → nicer typography for lyrics.
+
+API for recognition: 
+ACRCloud: free plan limited to 50 requests a day (paid now, so it's a no no)
+Netease Cloud Musioc API: free to use but need to host the API server
+Musixmatch: free plan limited to 2000 requests/day, no time synced lyrics, chinese coverage limited compared to Netease
+
+Sources for chinese songs: (netease above)
+QQ Music API (腾讯音乐) – Also large, sometimes requires workarounds for access.
+Kugou Music (酷狗音乐) – Known for lyrics availability.
+Manual dataset (if you want offline): download MP3 + lyrics (Hanzi), then convert lyrics to Pinyin.
+
+## Limitations 
+
+### ChatGPT step
+🔑 Core Components
+
+1. Collect / Prepare a Database of Chinese songs
+Since you want to focus on Chinese music, you’ll need a database that maps:
+Audio fingerprint → Song ID
+Song ID → Lyrics (both Hanzi & Pinyin)
+
+Use one of the sources above (probably Netease).
+To get Pinyin lyrics, you can preprocess them:
+Use a Mandarin-to-Pinyin library (e.g., Python’s pypinyin) to convert Hanzi lyrics → Pinyin.
+Store both in your DB.
+
+2. Audio Fingerprinting
+Instead of relying on ACRCloud or Audd.io, you can build your own recognition system:
+
+Library:
+Chromaprint / AcoustID  – Fingerprint system used by MusicBrainz.
+
+Flow:
+Extract fingerprint of recorded audio (10–15 sec).
+Compare against your database.
+Retrieve song ID.
+
+3. Backend Setup
+You’ll need a backend server (Python/Node.js) that:
+
+Stores fingerprints + metadata (song name, artist, lyrics Hanzi, lyrics Pinyin).
+Exposes REST API endpoints to:
+Upload audio snippet → return matched song ID.
+Fetch lyrics (Pinyin) for given song.
+
+### TO DO LIST 
+✅ Take a new audio snippet, generate a fingerprint, and check the DB for a match (back_end to do)
+
+- Record audio (using flutter_sound or recorder_ui). (front end)
+- Send snippet to backend API. (Python/Node.js)
+- Receive song ID + lyrics.
+- Display Pinyin lyrics (with Hanzi option toggle if you want).
