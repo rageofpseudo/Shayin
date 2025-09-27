@@ -95,7 +95,7 @@ class _RecorderPageState extends State<RecorderPage> {
             ),
             padding: EdgeInsets.all(24),
             child: Icon(
-              Icons.music_note,
+              Icons.music_note_rounded,
               size: 64,
               color: Colors.blue[800],
             ),
