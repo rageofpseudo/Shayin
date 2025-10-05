@@ -77,6 +77,7 @@ Fetch lyrics (Pinyin) for given song.
 - Send snippet to backend API. (Python/Node.js)
 - Receive song ID + lyrics.
 - Display Pinyin lyrics (with Hanzi option toggle if you want).
+- Régler bug icon
 
 ## NEW PROBLEM:
 - The sound_recorder works and I send to the back_end correctly BUT -> it recognize 90% of time the wrong song
@@ -84,3 +85,5 @@ Fetch lyrics (Pinyin) for given song.
 -> time of recording (and the way it sends)
 -> my recognition algorithm
 -> the file type (wav, mp3, aac)
+
+Solution for short snippets : use OpenAI Whisper / Google Speech Recognition (then the db ...)
