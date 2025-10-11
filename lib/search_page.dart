@@ -30,14 +30,18 @@ class _SongSearchPageState extends State<SongSearchPage> {
     final song = _results.firstWhere((s) => s['id'].toString() == songmid);
     final title = song['title'] ?? 'Unknown';
     final artist = song['artist'] ?? 'Unknown';
+    final albumPic = song['album_pic'] ?? '';
+
     final res = await http.get(Uri.parse(
-      "http://10.192.51.198:5000/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}"
+      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}&album_pic=${Uri.encodeComponent(albumPic)}"  // ✅ Passe l'image
     ));
+
     if (res.statusCode == 200) {
       final song = json.decode(res.body);
-      song['songmid'] = songmid; // Ajoute le songmid pour le bouton favori
+      song['songmid'] = songmid; // songmid needed for fav
       song['title'] = title;
       song['artist'] = artist;
+      song['album_pic'] = albumPic; 
 
       Navigator.push(
         context,
@@ -75,6 +79,9 @@ class _SongSearchPageState extends State<SongSearchPage> {
                   return ListTile(
                     title: Text(song['title'] ?? 'Unknown title'),
                     subtitle: Text(song['artist'] ?? 'Unknown artist'),
+                    leading: song['album_pic'] != null
+                        ? Image.network(song['album_pic'], width: 50, height: 50, fit: BoxFit.cover)
+                        : Icon(Icons.music_note),
                     onTap: () => _openLyrics(song['id'].toString()),
                   );
                 }
@@ -134,6 +141,7 @@ class _LyricsPageState extends State<LyricsPage> {
     final songmid = widget.song['songmid'];
     final title = widget.song['title'] ?? widget.song['song_name'] ?? 'Unknown';
     final artist = widget.song['artist'] ?? 'Unknown';
+    final albumPic = widget.song['album_pic'] ?? ''; 
 
     try {
       if (_isFavorite) {
@@ -154,6 +162,7 @@ class _LyricsPageState extends State<LyricsPage> {
             "songmid": songmid,
             "title": title,
             "artist": artist,
+            "album_pic": albumPic,
           }),
         );
         setState(() => _isFavorite = true);

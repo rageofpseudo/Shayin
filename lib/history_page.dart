@@ -60,7 +60,7 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   // ✅ BON - Envoie title et artist dans l'URL
-void _openLyrics(String songmid, String title, String artist) async {
+void _openLyrics(String songmid, String title, String artist, String albumPic) async {
   print("📖 Opening from history: $title - $artist (songmid: $songmid)"); // Debug
   
   final res = await http.get(Uri.parse(
@@ -72,6 +72,7 @@ void _openLyrics(String songmid, String title, String artist) async {
     song['songmid'] = songmid;
     song['title'] = title;
     song['artist'] = artist;
+    song['album_pic'] = albumPic;  
     
     await Navigator.push(
       context,
@@ -140,14 +141,46 @@ void _openLyrics(String songmid, String title, String artist) async {
                   itemCount: _history.length,
                   itemBuilder: (context, index) {
                     final song = _history[index];
-                    return ListTile(
-                      leading: Icon(Icons.access_time, color: Colors.blue),
-                      title: Text(song['title'] ?? 'Unknown'),
-                      subtitle: Text(song['artist'] ?? 'Unknown'),
-                      onTap: () => _openLyrics(
-                        song['songmid'],
-                        song['title'],
-                        song['artist'],
+                    final albumPic = song['album_pic'] ?? '';
+                    
+                    return Card(
+                      margin: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                      child: ListTile(
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: albumPic.isNotEmpty
+                              ? Image.network(
+                                  albumPic,
+                                  width: 56,
+                                  height: 56,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return Container(
+                                      width: 56,
+                                      height: 56,
+                                      color: Colors.grey[300],
+                                      child: Icon(Icons.music_note, color: Colors.grey),
+                                    );
+                                  },
+                                )
+                              : Container(
+                                  width: 56,
+                                  height: 56,
+                                  color: Colors.grey[300],
+                                  child: Icon(Icons.music_note, color: Colors.grey),
+                                ),
+                        ),
+                        title: Text(
+                          song['title'] ?? 'Unknown',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(song['artist'] ?? 'Unknown'),
+                        onTap: () => _openLyrics(
+                          song['songmid'],
+                          song['title'],
+                          song['artist'],
+                          albumPic, 
+                        ),
                       ),
                     );
                   },

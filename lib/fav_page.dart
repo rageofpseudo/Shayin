@@ -37,7 +37,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
     _loadFavorites();
   }
 
-  void _openLyrics(String songmid, String title, String artist) async {
+  void _openLyrics(String songmid, String title, String artist, String albumPic) async {
     //final res = await http.get(Uri.parse("${widget.serverUrl}/lyricsQQ?songmid=$songmid"));
     final res = await http.get(Uri.parse(
       "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}"
@@ -47,6 +47,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
       song['songmid'] = songmid;
       song['title'] = title;
       song['artist'] = artist;
+      song['album_pic'] = albumPic;
       
       // Ajoute à l'historique
       await http.post(
@@ -56,6 +57,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           "songmid": songmid,
           "title": title,
           "artist": artist,
+          "album_pic": albumPic,
           "viewed_at": DateTime.now().toIso8601String(),
         }),
       );
@@ -91,18 +93,46 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   itemCount: _favorites.length,
                   itemBuilder: (context, index) {
                     final song = _favorites[index];
-                    return ListTile(
-                      leading: Icon(Icons.music_note, color: Colors.red),
-                      title: Text(song['title'] ?? 'Unknown'),
-                      subtitle: Text(song['artist'] ?? 'Unknown'),
-                      trailing: IconButton(
-                        icon: Icon(Icons.delete, color: Colors.red),
-                        onPressed: () => _removeFavorite(song['songmid']),
-                      ),
-                      onTap: () => _openLyrics(
-                        song['songmid'],
-                        song['title'],
-                        song['artist'],
+                    final albumPic = song['album_pic'] ?? '';
+                    return Card(
+                      margin: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                      child: ListTile(
+                        leading: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: albumPic != null
+                                ? Image.network(
+                                    albumPic,
+                                    width: 56,
+                                    height: 56,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) {
+                                      return Container(
+                                        width: 56,
+                                        height: 56,
+                                        color: Colors.grey[300],
+                                        child: Icon(Icons.music_note, color: Colors.grey),
+                                      );
+                                    },
+                                  )
+                                : Container(
+                                    width: 56,
+                                    height: 56,
+                                    color: Colors.grey[300],
+                                    child: Icon(Icons.music_note, color: Colors.grey),
+                                  ),
+                        ),
+                        title: Text(song['title'] ?? 'Unknown'),
+                        subtitle: Text(song['artist'] ?? 'Unknown'),
+                        trailing: IconButton(
+                          icon: Icon(Icons.delete, color: Colors.red),
+                          onPressed: () => _removeFavorite(song['songmid']),
+                        ),
+                        onTap: () => _openLyrics(
+                          song['songmid'],
+                          song['title'],
+                          song['artist'],
+                          albumPic,
+                        ),
                       ),
                     );
                   },
