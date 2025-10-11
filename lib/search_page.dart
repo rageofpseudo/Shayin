@@ -4,6 +4,7 @@ import 'dart:convert';
 
 class SongSearchPage extends StatefulWidget {
   final String serverUrl;
+  
 
   const SongSearchPage({required this.serverUrl, Key? key}) : super(key: key);
   @override
@@ -15,20 +16,25 @@ class _SongSearchPageState extends State<SongSearchPage> {
   List<dynamic> _results = [];
 
   Future<void> _searchSongs(String query) async {
-    final res = await http.get(Uri.parse("http://10.192.51.198:5000/search?q=$query"));
+    final res = await http.get(Uri.parse("http://10.192.51.198:5000/searchQQ?q=$query"));
     if (res.statusCode == 200) {
-      setState(() => _results = json.decode(res.body));
+      final data = json.decode(res.body);
+      setState(() => _results = data);
+    } else {
+      print("❌ Search failed: ${res.statusCode}");
     }
   }
 
-  void _openLyrics(int songId) async {
-    final res = await http.get(Uri.parse("http://10.192.51.198:5000/lyrics/$songId"));
+  void _openLyrics(String songmid) async {
+    final res = await http.get(Uri.parse("http://10.192.51.198:5000/lyricsQQ?songmid=$songmid"));
     if (res.statusCode == 200) {
       final song = json.decode(res.body);
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => LyricsPage(song: song)),
       );
+    } else {
+      print("❌ Lyrics fetch failed: ${res.statusCode}");
     }
   }
 
@@ -57,10 +63,11 @@ class _SongSearchPageState extends State<SongSearchPage> {
                 itemBuilder: (context, index) {
                   final song = _results[index];
                   return ListTile(
-                    title: Text(song["song_name"]),
-                    onTap: () => _openLyrics(song["song_id"]),
+                    title: Text(song['title'] ?? 'Unknown title'),
+                    subtitle: Text(song['artist'] ?? 'Unknown artist'),
+                    onTap: () => _openLyrics(song['id'].toString()),
                   );
-                },
+                }
               ),
             ),
           ],
@@ -79,52 +86,59 @@ class LyricsPage extends StatelessWidget {
     final List<dynamic> lyricsLines = song["lyrics_lines"] ?? [];
 
     return Scaffold(
-      appBar: AppBar(title: Text(song["song_name"] ?? "Lyrics")),
+      appBar: AppBar(
+        title: Text(song["song_name"] ?? "Lyrics"),
+        backgroundColor: Colors.deepPurple,
+      ),
       body: lyricsLines.isEmpty
-          ? Center(child: Text("No lyrics found."))
-          : Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: LyricsView(lyrics: lyricsLines),
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.music_off, size: 64, color: Colors.grey),
+                  SizedBox(height: 16),
+                  Text("No lyrics found.", style: TextStyle(fontSize: 18)),
+                ],
+              ),
+            )
+          : ListView.builder(
+              padding: EdgeInsets.all(16),
+              itemCount: lyricsLines.length,
+              itemBuilder: (context, index) {
+                final line = lyricsLines[index];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 20.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Hanzi (gros et gras)
+                      Text(
+                        line["hanzi"] ?? "",
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black87,
+                          height: 1.3,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      // Pinyin (plus petit, italique)
+                      Text(
+                        line["pinyin"] ?? "",
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontStyle: FontStyle.italic,
+                          color: Colors.black54,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
     );
   }
 }
 
 
-
-class LyricsView extends StatelessWidget {
-  final List<dynamic> lyrics;
-
-  const LyricsView({super.key, required this.lyrics});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView.builder(
-      itemCount: lyrics.length,
-      itemBuilder: (context, index) {
-        final line = lyrics[index];
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6.0, horizontal: 16.0),
-          //padding: const EdgeInsets.symmetric(vertical: 4.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                line["hanzi"]!,
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 2),
-              Padding(
-                padding: const EdgeInsets.only(left: 6.0),
-                child: Text(
-                  line["pinyin"] ?? "",
-                  style: const TextStyle(fontSize: 16, fontStyle: FontStyle.italic, color: Colors.black87, height: 1.4),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
