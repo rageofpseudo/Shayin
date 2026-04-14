@@ -4,9 +4,11 @@ import 'dart:convert';
 
 class SongSearchPage extends StatefulWidget {
   final String serverUrl;
-  
+  // Requête pré-remplie (optionnelle) — utilisée depuis LyricsPage pour
+  // lancer une recherche directement avec le titre exact de la chanson.
+  final String? initialQuery;
 
-  const SongSearchPage({required this.serverUrl, Key? key}) : super(key: key);
+  const SongSearchPage({required this.serverUrl, this.initialQuery, Key? key}) : super(key: key);
   @override
   _SongSearchPageState createState() => _SongSearchPageState();
 }
@@ -14,6 +16,21 @@ class SongSearchPage extends StatefulWidget {
 class _SongSearchPageState extends State<SongSearchPage> {
   final TextEditingController _controller = TextEditingController();
   List<dynamic> _results = [];
+
+  @override
+  void initState() {
+    super.initState();
+    // Si on arrive depuis LyricsPage avec un titre pré-rempli,
+    // on le met dans le champ et on lance la recherche immédiatement.
+    if (widget.initialQuery != null && widget.initialQuery!.isNotEmpty) {
+      _controller.text = widget.initialQuery!;
+      // WidgetsBinding.addPostFrameCallback assure que le build initial
+      // est terminé avant de déclencher le setState interne à _searchSongs.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _searchSongs(widget.initialQuery!);
+      });
+    }
+  }
 
   Future<void> _searchSongs(String query) async {
     final res = await http.get(
@@ -28,30 +45,46 @@ class _SongSearchPageState extends State<SongSearchPage> {
   }
 
   void _openLyrics(String songmid) async {
-    //final res = await http.get(Uri.parse("http://10.192.51.198:5000/lyricsQQ?songmid=$songmid"));
-    final song = _results.firstWhere((s) => s['id'].toString() == songmid);
-    final title = song['title'] ?? 'Unknown';
-    final artist = song['artist'] ?? 'Unknown';
-    final albumPic = song['album_pic'] ?? '';
+    final songData = _results.firstWhere((s) => s['id'].toString() == songmid);
+    final title    = songData['title']     ?? 'Unknown';
+    final artist   = songData['artist']    ?? 'Unknown';
+    final albumPic = songData['album_pic'] ?? '';
 
-    final res = await http.get(Uri.parse(
-      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}&album_pic=${Uri.encodeComponent(albumPic)}"  
-    ));
+    final url = "${widget.serverUrl}/lyricsQQ"
+        "?songmid=$songmid"
+        "&title=${Uri.encodeComponent(title)}"
+        "&artist=${Uri.encodeComponent(artist)}"
+        "&album_pic=${Uri.encodeComponent(albumPic)}";
 
-    if (res.statusCode == 200) {
-      final song = json.decode(res.body);
-      song['songmid'] = songmid; // songmid needed for fav
-      song['title'] = title;
-      song['artist'] = artist;
-      song['album_pic'] = albumPic; 
-
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => LyricsPage(song: song, serverUrl: widget.serverUrl)),
-      );
-    } else {
-      print("❌ Lyrics fetch failed: ${res.statusCode}");
+    // Retry jusqu'à 3 fois en cas de 5xx (cold start Render).
+    http.Response? res;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      try {
+        res = await http.get(Uri.parse(url));
+        if (res.statusCode < 500) break;
+        print("⚠️ /lyricsQQ tentative $attempt : ${res.statusCode}");
+        if (attempt < 3) await Future.delayed(const Duration(seconds: 2));
+      } catch (e) {
+        print("❌ Erreur réseau /lyricsQQ tentative $attempt : $e");
+        if (attempt < 3) await Future.delayed(const Duration(seconds: 2));
+      }
     }
+
+    if (res == null || res.statusCode != 200) {
+      print("❌ Lyrics fetch failed après 3 tentatives : ${res?.statusCode}");
+      return;
+    }
+
+    final song = json.decode(res.body);
+    song['songmid']   = songmid;
+    song['title']     = title;
+    song['artist']    = artist;
+    song['album_pic'] = albumPic;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => LyricsPage(song: song, serverUrl: widget.serverUrl)),
+    );
   }
 
   @override
@@ -81,8 +114,14 @@ class _SongSearchPageState extends State<SongSearchPage> {
                   return ListTile(
                     title: Text(song['title'] ?? 'Unknown title'),
                     subtitle: Text(song['artist'] ?? 'Unknown artist'),
-                    leading: song['album_pic'] != null
-                        ? Image.network(song['album_pic'], width: 50, height: 50, fit: BoxFit.cover)
+                    leading: song['album_pic'] != null && song['album_pic'].toString().isNotEmpty
+                        ? Image.network(
+                            song['album_pic'],
+                            width: 50,
+                            height: 50,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Icon(Icons.music_note),
+                          )
                         : Icon(Icons.music_note),
                     onTap: () => _openLyrics(song['id'].toString()),
                   );
@@ -180,11 +219,37 @@ class _LyricsPageState extends State<LyricsPage> {
     }
   }
 
+  /// Ouvre SongSearchPage avec le titre exact de la chanson pré-rempli.
+  /// L'utilisateur peut ainsi retrouver d'autres versions si les paroles
+  /// affichées ne correspondent pas à la bonne chanson.
+  void _searchWithExactTitle() {
+    final title = widget.song["title"] ?? "";
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SongSearchPage(
+          serverUrl: widget.serverUrl,
+          initialQuery: title,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<dynamic> lyricsLines = widget.song["lyrics_lines"] ?? [];
 
     return Scaffold(
+      // Bouton flottant en bas à droite : recherche avec le titre exact
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _searchWithExactTitle,
+        backgroundColor: Colors.deepPurple,
+        icon: Icon(Icons.search, color: Colors.white),
+        label: Text(
+          "Search this title",
+          style: TextStyle(color: Colors.white),
+        ),
+      ),
       appBar: AppBar(
         // ignore: prefer_interpolation_to_compose_strings
         title: Text( widget.song["title"]+ ' - ' + widget.song["artist"] ?? "Lyrics"),
@@ -225,7 +290,9 @@ class _LyricsPageState extends State<LyricsPage> {
               ),
             )
           : ListView.builder(
-              padding: EdgeInsets.all(16),
+              // padding bottom élargi pour ne pas cacher la dernière ligne
+              // derrière le FloatingActionButton
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 88),
               itemCount: lyricsLines.length,
               itemBuilder: (context, index) {
                 final line = lyricsLines[index];

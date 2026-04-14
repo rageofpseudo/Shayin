@@ -105,7 +105,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                       child: ListTile(
                         leading: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
-                            child: albumPic != null
+                            child: albumPic.isNotEmpty
                                 ? Image.network(
                                     albumPic,
                                     width: 56,

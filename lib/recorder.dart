@@ -186,40 +186,50 @@ class _RecorderPageState extends State<RecorderPage> {
 
     final baseUrl = widget.serverUrl.replaceAll("/recognize", "");
     final songmid = _recognizedSong!["songmid"];
-    final title = _recognizedSong!["title"] ?? "Unknown";
-    final artist = _recognizedSong!["artist"] ?? "Unknown";
+    final title   = _recognizedSong!["title"]     ?? "Unknown";
+    final artist  = _recognizedSong!["artist"]    ?? "Unknown";
     final albumPic = _recognizedSong!["album_pic"] ?? "";
 
-    try {
-      final res = await http.get(Uri.parse(
-        "$baseUrl/lyricsQQ"
+    final url = "$baseUrl/lyricsQQ"
         "?songmid=$songmid"
         "&title=${Uri.encodeComponent(title)}"
         "&artist=${Uri.encodeComponent(artist)}"
-        "&album_pic=${Uri.encodeComponent(albumPic)}",
-      ));
+        "&album_pic=${Uri.encodeComponent(albumPic)}";
 
-      if (res.statusCode == 200) {
-        final song = json.decode(res.body);
-        song["songmid"] = songmid;
-        song["title"] = title;
-        song["artist"] = artist;
-        song["album_pic"] = albumPic;
-
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            // On passe baseUrl (sans /recognize) à LyricsPage pour que
-            // ses appels /favorites/... fonctionnent correctement.
-            builder: (_) => LyricsPage(song: song, serverUrl: baseUrl),
-          ),
-        );
-      } else {
-        print("❌ Erreur /lyricsQQ : ${res.statusCode} — ${res.body}");
+    // Retry jusqu'à 3 fois en cas de 5xx (cold start Render).
+    // On attend 2 s entre chaque tentative pour laisser le serveur démarrer.
+    http.Response? res;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      try {
+        res = await http.get(Uri.parse(url));
+        if (res.statusCode < 500) break; // succès ou erreur client → on sort
+        print("⚠️ /lyricsQQ tentative $attempt : ${res.statusCode}");
+        if (attempt < 3) await Future.delayed(const Duration(seconds: 2));
+      } catch (e) {
+        print("❌ Erreur réseau /lyricsQQ tentative $attempt : $e");
+        if (attempt < 3) await Future.delayed(const Duration(seconds: 2));
       }
-    } catch (e) {
-      print("❌ Erreur chargement paroles : $e");
     }
+
+    if (res == null || res.statusCode != 200) {
+      print("❌ Erreur /lyricsQQ après 3 tentatives : ${res?.statusCode}");
+      return;
+    }
+
+    final song = json.decode(res.body);
+    song["songmid"]   = songmid;
+    song["title"]     = title;
+    song["artist"]    = artist;
+    song["album_pic"] = albumPic;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        // On passe baseUrl (sans /recognize) à LyricsPage pour que
+        // ses appels /favorites/... fonctionnent correctement.
+        builder: (_) => LyricsPage(song: song, serverUrl: baseUrl),
+      ),
+    );
   }
 
   @override
