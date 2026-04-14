@@ -40,8 +40,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
   void _openLyrics(String songmid, String title, String artist, String albumPic) async {
     //final res = await http.get(Uri.parse("${widget.serverUrl}/lyricsQQ?songmid=$songmid"));
     final res = await http.get(Uri.parse(
-      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}"
+      //"${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}"
+      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}&album_pic=${Uri.encodeComponent(albumPic)}"  
+
     ));
+
+  
+
+
     if (res.statusCode == 200) {
       final song = json.decode(res.body);
       song['songmid'] = songmid;

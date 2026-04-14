@@ -16,7 +16,9 @@ class _SongSearchPageState extends State<SongSearchPage> {
   List<dynamic> _results = [];
 
   Future<void> _searchSongs(String query) async {
-    final res = await http.get(Uri.parse("http://10.192.51.198:5000/searchQQ?q=$query"));
+    final res = await http.get(
+      Uri.parse("${widget.serverUrl}/searchQQ?q=${Uri.encodeComponent(query)}"),
+    );
     if (res.statusCode == 200) {
       final data = json.decode(res.body);
       setState(() => _results = data);
@@ -33,7 +35,7 @@ class _SongSearchPageState extends State<SongSearchPage> {
     final albumPic = song['album_pic'] ?? '';
 
     final res = await http.get(Uri.parse(
-      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}&album_pic=${Uri.encodeComponent(albumPic)}"  // ✅ Passe l'image
+      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}&album_pic=${Uri.encodeComponent(albumPic)}"  
     ));
 
     if (res.statusCode == 200) {

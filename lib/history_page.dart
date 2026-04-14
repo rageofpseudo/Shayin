@@ -64,7 +64,7 @@ void _openLyrics(String songmid, String title, String artist, String albumPic) a
   print("📖 Opening from history: $title - $artist (songmid: $songmid)"); // Debug
   
   final res = await http.get(Uri.parse(
-    "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}"
+      "${widget.serverUrl}/lyricsQQ?songmid=$songmid&title=${Uri.encodeComponent(title)}&artist=${Uri.encodeComponent(artist)}&album_pic=${Uri.encodeComponent(albumPic)}"  // ✅ Passe l'image
   ));
   
   if (res.statusCode == 200) {

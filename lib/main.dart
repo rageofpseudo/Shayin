@@ -32,7 +32,7 @@ void main() {
 }
 
 class MyApp extends StatelessWidget {
-  final String serverBaseUrl = "http://10.192.51.198:5000"; 
+  final String serverBaseUrl = "https://backend-shayin.onrender.com";
 
   @override
   Widget build(BuildContext context) {
