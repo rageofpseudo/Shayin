@@ -42,7 +42,15 @@ class LyricsRepository {
             return <Map<String, dynamic>>[];
           });
 
-    final synced = await _safe(_netease(song)) ?? await _safe(_lrclib(song));
+    var synced = await _safe(_netease(song));
+    // Artiste non confirmé sur NetEase : LRCLIB a peut-être le bon.
+    // Sauf s'il a du romaji : LRCLIB n'en a jamais.
+    if (synced?.match != Match.full && (synced?.romaji.isEmpty ?? true)) {
+      final other = await _safe(_lrclib(song));
+      if (other != null && (synced == null || other.match == Match.full)) {
+        synced = other;
+      }
+    }
     if (synced != null) yield combine(synced, const []);
 
     final lines = await server;

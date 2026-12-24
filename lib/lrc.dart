@@ -1,10 +1,11 @@
 /// Lecture du format LRC : `[mm:ss.xx] texte`.
 final _tag = RegExp(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
 
-/// Lignes de crédits que NetEase place au début (« 作词 : ... »).
-final _credit = RegExp(
-  r'^\s*(作词|作詞|作曲|编曲|編曲|制作人|製作人|混音|母带|和声|吉他|贝斯|词|曲)\s*[:：]',
-);
+/// Lignes de crédits placées au début (« 作词 : ... », « 鼓：... »). Les rôles
+/// sont trop variés pour être listés : tout court libellé suivi de « : » dans
+/// les premières secondes en est un, sauf les indications de chanteur.
+final _credit = RegExp(r'^(?!\s*[男女合]\s*[:：])[^:：]{1,12}[:：]');
+const _intro = Duration(seconds: 40);
 
 Map<Duration, String> parseLrc(String? lrc) {
   final lines = <Duration, String>{};
@@ -13,14 +14,15 @@ Map<Duration, String> parseLrc(String? lrc) {
     final tags = _tag.allMatches(raw).toList();
     if (tags.isEmpty) continue;
     final text = raw.substring(tags.last.end).trim();
-    if (text.isEmpty || _credit.hasMatch(text)) continue;
+    if (text.isEmpty) continue;
     for (final m in tags) {
-      lines[Duration(
-            minutes: int.parse(m[1]!),
-            seconds: int.parse(m[2]!),
-            milliseconds: int.parse((m[3] ?? '0').padRight(3, '0')),
-          )] =
-          text;
+      final time = Duration(
+        minutes: int.parse(m[1]!),
+        seconds: int.parse(m[2]!),
+        milliseconds: int.parse((m[3] ?? '0').padRight(3, '0')),
+      );
+      if (time < _intro && _credit.hasMatch(text)) continue;
+      lines[time] = text;
     }
   }
   return Map.fromEntries(

@@ -75,7 +75,9 @@ void main() {
   });
 
   test('LRC parsing skips credits and sorts repeated tags', () {
-    final lines = parseLrc('[00:00.00] 作词 : x\n[00:12.5][00:02.05]啦\n[ar:y]');
+    final lines = parseLrc(
+      '[00:00.00] 作词 : x\n[00:01.00]合声编写：y\n[00:12.5][00:02.05]啦\n[ar:y]',
+    );
     expect(lines.keys.toList(), [
       const Duration(seconds: 2, milliseconds: 50),
       const Duration(seconds: 12, milliseconds: 500),
