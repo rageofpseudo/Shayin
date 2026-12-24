@@ -1,439 +1,217 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_sound/flutter_sound.dart';
-import 'dart:io';
-import 'dart:convert';
 import 'package:path_provider/path_provider.dart';
-import 'package:http/http.dart' as http;
 import 'package:permission_handler/permission_handler.dart';
 
-import 'search_page.dart'; // Pour accéder à LyricsPage
+import 'api.dart';
+import 'lyrics_page.dart';
+import 'matching.dart';
+import 'models.dart';
+import 'song_tile.dart';
 
 class RecorderPage extends StatefulWidget {
-  final String serverUrl;
-  const RecorderPage({required this.serverUrl, Key? key}) : super(key: key);
+  const RecorderPage({super.key, required this.api});
+
+  final ShayinApi api;
 
   @override
-  _RecorderPageState createState() => _RecorderPageState();
+  State<RecorderPage> createState() => _RecorderPageState();
 }
 
+enum _Status { idle, listening, searching, notFound, error, noMicrophone }
+
 class _RecorderPageState extends State<RecorderPage> {
-  final FlutterSoundRecorder _recorder = FlutterSoundRecorder();
-  bool _isRecording = false;
+  /// Assez long pour ACRCloud, et plus besoin de viser le bouton « stop ».
+  static const _listenFor = Duration(seconds: 10);
 
-  // État de la reconnaissance
-  // null = pas encore de résultat, true = trouvé, false = pas trouvé
-  bool? _recognitionSuccess;
-  bool _isRecognizing = false; // true pendant que le serveur tourne
-  Map<String, dynamic>? _recognizedSong; // données de la chanson trouvée
+  final _recorder = FlutterSoundRecorder();
+  _Status _status = _Status.idle;
+  Song? _song;
+  Timer? _autoStop;
+  DateTime? _startedAt;
 
-  @override
-  void initState() {
-    super.initState();
-    _initRecorder();
-  }
-
-  Future<void> _initRecorder() async {
-    var micStatus = await Permission.microphone.request();
-    if (micStatus != PermissionStatus.granted) {
-      print('❌ Microphone permission not granted');
-      return;
-    }
-    await _recorder.openRecorder();
-  }
-
-  /// Gère le tap sur le bouton : démarre ou arrête l'enregistrement.
-  /// Quand on arrête, on envoie directement au serveur.
-  Future<void> _toggleRecording() async {
-    if (_isRecording) {
-      // ── Arrêt de l'enregistrement ─────────────────────────────────────
-      final path = await _recorder.stopRecorder();
-      setState(() {
-        _isRecording = false;
-        _isRecognizing = true; // on affiche un loader pendant l'envoi
-        _recognitionSuccess = null;
-        _recognizedSong = null;
-      });
-
-      if (path != null) {
-        await _sendToServer(File(path));
+  Future<void> _start() async {
+    try {
+      // Demandé au premier appui : un refus peut ainsi être corrigé ensuite.
+      if (!(await Permission.microphone.request()).isGranted) {
+        setState(() => _status = _Status.noMicrophone);
+        return;
       }
-    } else {
-      // ── Démarrage de l'enregistrement ─────────────────────────────────
-      // On réinitialise le résultat précédent
-      setState(() {
-        _recognitionSuccess = null;
-        _recognizedSong = null;
-        _isRecognizing = false;
-      });
-
-      Directory tempDir = await getTemporaryDirectory();
-      String path = '${tempDir.path}/snippet.aac';
-
+      if (_recorder.isStopped) await _recorder.openRecorder();
+      final dir = await getTemporaryDirectory();
       await _recorder.startRecorder(
-        toFile: path,
+        toFile: '${dir.path}/snippet.aac',
         codec: Codec.aacADTS,
-        sampleRate: 16000,
+        sampleRate: 44100,
+        bitRate: 128000,
         numChannels: 1,
       );
-
-      setState(() => _isRecording = true);
-      print("🎙️ Recording started...");
+      if (!mounted) return;
+      _startedAt = DateTime.now();
+      _autoStop = Timer(_listenFor, _stop);
+      setState(() {
+        _status = _Status.listening;
+        _song = null;
+      });
+    } catch (e) {
+      debugPrint('Recording failed: $e');
+      if (mounted) setState(() => _status = _Status.error);
     }
   }
 
-  /// Envoie le fichier AAC au serveur Flask et parse la réponse JSON.
-  Future<void> _sendToServer(File file) async {
-    print("📤 Envoi de ${file.path} au serveur...");
-
-    // On utilise widget.serverUrl (défini dans main.dart) — plus de hardcoding !
-    // widget.serverUrl contient déjà l'URL complète avec /recognize
-    // (passée depuis main.dart comme "${serverBaseUrl}/recognize")
-    var request = http.MultipartRequest(
-      "POST",
-      Uri.parse(widget.serverUrl),
-    );
-    request.files.add(await http.MultipartFile.fromPath("file", file.path));
-
+  Future<void> _stop() async {
+    if (_status != _Status.listening) return;
+    _autoStop?.cancel();
+    setState(() => _status = _Status.searching);
     try {
-      var response = await request.send();
-      var respStr = await response.stream.bytesToString();
-      print("📥 Réponse serveur : $respStr");
+      final path = await _recorder.stopRecorder();
+      final data = await widget.api.recognize(path!);
+      if (!mounted) return;
+      if (data == null) {
+        setState(() => _status = _Status.notFound);
+        return;
+      }
+      final song = await _resolve(data);
+      if (!mounted) return;
+      setState(() {
+        _status = _Status.idle;
+        _song = song;
+      });
+      _openLyrics(song);
+    } catch (e) {
+      debugPrint('Recognition failed: $e');
+      if (mounted) setState(() => _status = _Status.error);
+    }
+  }
 
-      if (response.statusCode == 200) {
-        final data = json.decode(respStr);
-
-        // Le serveur renvoie { "found": true/false, "songmid": ..., "title": ..., ... }
-        if (data["found"] == true) {
-          // ACRCloud a reconnu → on cherche le songmid via /searchQQ
-          final title  = data["title"]  ?? "";
-          final artist = data["artist"] ?? "";
-          final qqSong = await _searchOnQQ(title, artist);
-
-          setState(() {
-            _isRecognizing    = false;
-            _recognitionSuccess = true;
-            // On fusionne les infos ACRCloud + QQ Music dans un seul map
-            _recognizedSong = {
-              "title":     qqSong?["title"]     ?? title,
-              "artist":    qqSong?["artist"]    ?? artist,
-              "songmid":   qqSong?["id"],        // null si QQ Music n'a rien trouvé
-              "album_pic": qqSong?["album_pic"] ?? "",
-            };
-          });
-        } else {
-          setState(() {
-            _isRecognizing      = false;
-            _recognitionSuccess = false;
-          });
-        }
-      } else {
-        print("❌ Erreur serveur : ${response.statusCode}");
-        setState(() {
-          _isRecognizing = false;
-          _recognitionSuccess = false;
-        });
+  /// Cherche le morceau reconnu sur QQ Music pour obtenir `songmid` et pochette.
+  /// Un résultat qui ne correspond pas est ignoré, pour ne pas afficher les
+  /// paroles d'une autre chanson.
+  Future<Song> _resolve(Map<String, dynamic> data) async {
+    final title = '${data['title'] ?? ''}';
+    final artist = '${data['artist'] ?? ''}';
+    final offset = data['play_offset_ms'];
+    Song? found;
+    try {
+      final cleaned = title.replaceAll(RegExp(r'[\(（][^)）]*[\)）]'), '').trim();
+      for (final query in ['$cleaned $artist', cleaned]) {
+        found = bestMatch<Song>(
+          await widget.api.search(query),
+          title: title,
+          artist: artist,
+          titleOf: (s) => s.title,
+          artistOf: (s) => s.artist,
+        )?.item;
+        if (found != null) break;
       }
     } catch (e) {
-      print("⚠️ Erreur réseau : $e");
-      setState(() {
-        _isRecognizing = false;
-        _recognitionSuccess = false;
-      });
+      debugPrint('QQ search failed: $e');
     }
-  }
-
-  /// Nettoie le titre retourné par ACRCloud en retirant les parties entre parenthèses.
-  /// Ex: "不舍（《斗罗大陆》动画片尾曲）(inst.)" → "不舍"
-  String _cleanTitle(String title) {
-    return title.replaceAll(RegExp(r'[\(（][^)）]*[\)）]'), '').trim();
-  }
-
-  /// Cherche la chanson sur QQ Music via le backend (/searchQQ).
-  /// Essaie d'abord "titre artiste", puis juste le titre nettoyé en fallback.
-  Future<Map<String, dynamic>?> _searchOnQQ(String title, String artist) async {
-    final cleanedTitle = _cleanTitle(title);
-    final baseUrl = widget.serverUrl.replaceAll("/recognize", "");
-
-    for (final query in ["$cleanedTitle $artist", cleanedTitle]) {
-      try {
-        final res = await http.get(
-          Uri.parse("$baseUrl/searchQQ?q=${Uri.encodeComponent(query)}"),
-        );
-        if (res.statusCode == 200) {
-          final List results = json.decode(res.body);
-          if (results.isNotEmpty) {
-            print("✅ QQ Music trouvé pour '$query' : ${results[0]['title']}");
-            return results[0] as Map<String, dynamic>;
-          }
-        }
-        print("⚠️ QQ Music : aucun résultat pour '$query'");
-      } catch (e) {
-        print("❌ Erreur searchQQ : $e");
-      }
-    }
-    return null;
-  }
-
-  /// Navigue vers la page de paroles pour la chanson reconnue.
-  /// On refait un appel à /lyricsQQ (même logique que dans search_page.dart).
-  ///
-  /// Important : widget.serverUrl = "https://.../recognize" (avec le segment
-  /// /recognize car c'est ce que main.dart passe à RecorderPage).
-  /// Pour les autres endpoints (/lyricsQQ, /favorites, etc.) il faut retirer
-  /// ce segment — d'où le replaceAll ci-dessous.
-  Future<void> _openLyrics() async {
-    if (_recognizedSong == null) return;
-
-    final baseUrl = widget.serverUrl.replaceAll("/recognize", "");
-    final songmid = _recognizedSong!["songmid"];
-    final title   = _recognizedSong!["title"]     ?? "Unknown";
-    final artist  = _recognizedSong!["artist"]    ?? "Unknown";
-    final albumPic = _recognizedSong!["album_pic"] ?? "";
-
-    final url = "$baseUrl/lyricsQQ"
-        "?songmid=$songmid"
-        "&title=${Uri.encodeComponent(title)}"
-        "&artist=${Uri.encodeComponent(artist)}"
-        "&album_pic=${Uri.encodeComponent(albumPic)}";
-
-    // Retry jusqu'à 3 fois en cas de 5xx (cold start Render).
-    // On attend 2 s entre chaque tentative pour laisser le serveur démarrer.
-    http.Response? res;
-    for (int attempt = 1; attempt <= 3; attempt++) {
-      try {
-        res = await http.get(Uri.parse(url));
-        if (res.statusCode < 500) break; // succès ou erreur client → on sort
-        print("⚠️ /lyricsQQ tentative $attempt : ${res.statusCode}");
-        if (attempt < 3) await Future.delayed(const Duration(seconds: 2));
-      } catch (e) {
-        print("❌ Erreur réseau /lyricsQQ tentative $attempt : $e");
-        if (attempt < 3) await Future.delayed(const Duration(seconds: 2));
-      }
-    }
-
-    if (res == null || res.statusCode != 200) {
-      print("❌ Erreur /lyricsQQ après 3 tentatives : ${res?.statusCode}");
-      return;
-    }
-
-    final song = json.decode(res.body);
-    song["songmid"]   = songmid;
-    song["title"]     = title;
-    song["artist"]    = artist;
-    song["album_pic"] = albumPic;
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        // On passe baseUrl (sans /recognize) à LyricsPage pour que
-        // ses appels /favorites/... fonctionnent correctement.
-        builder: (_) => LyricsPage(song: song, serverUrl: baseUrl),
-      ),
+    return Song(
+      title: found?.title ?? title,
+      artist: found?.artist ?? artist,
+      songmid: found?.songmid,
+      albumPic: found?.albumPic ?? '',
+      startOffset: offset is num
+          ? Duration(milliseconds: offset.toInt())
+          : null,
+      recognizedAt: _startedAt,
     );
   }
+
+  void _openLyrics(Song song) => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => LyricsPage(api: widget.api, song: song),
+    ),
+  );
 
   @override
   void dispose() {
+    _autoStop?.cancel();
     _recorder.closeRecorder();
     super.dispose();
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // UI
-  // ─────────────────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final listening = _status == _Status.listening;
+    final busy = _status == _Status.searching;
     return Scaffold(
-      backgroundColor: Colors.blueAccent,
       body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // ── Texte d'instruction ──────────────────────────────────────
-            Text(
-              _isRecording
-                  ? "Listening... tap to stop"
-                  : "Tap to recognize a song",
-              style: TextStyle(
-                color: Colors.white.withOpacity(0.85),
-                fontSize: 16,
-                letterSpacing: 0.5,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '声音 Shayin',
+                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
               ),
-            ),
-            SizedBox(height: 32),
-
-            // ── Bouton principal (micro) ─────────────────────────────────
-            GestureDetector(
-              onTap: _isRecognizing ? null : _toggleRecording,
-              child: AnimatedContainer(
-                duration: Duration(milliseconds: 300),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _isRecording ? Colors.red : Colors.white,
-                  boxShadow: [
-                    BoxShadow(
-                      color: _isRecording
-                          ? Colors.red.withOpacity(0.5)
-                          : Colors.black26,
-                      blurRadius: _isRecording ? 24 : 10,
-                      offset: Offset(0, 5),
-                    )
+              const SizedBox(height: 8),
+              Text(switch (_status) {
+                _Status.listening => 'Listening… tap to stop early',
+                _Status.searching => 'Recognizing…',
+                _ => 'Tap to recognize a song',
+              }),
+              const SizedBox(height: 40),
+              SizedBox(
+                width: 180,
+                height: 180,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (listening)
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: _listenFor,
+                        builder: (_, value, _) => CircularProgressIndicator(
+                          value: value,
+                          strokeWidth: 6,
+                        ),
+                      ),
+                    if (busy) const CircularProgressIndicator(strokeWidth: 6),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: IconButton.filled(
+                        tooltip: listening ? 'Stop' : 'Recognize',
+                        style: IconButton.styleFrom(
+                          backgroundColor: listening
+                              ? colors.error
+                              : colors.primary,
+                        ),
+                        iconSize: 64,
+                        icon: Icon(listening ? Icons.stop : Icons.mic),
+                        onPressed: busy ? null : (listening ? _stop : _start),
+                      ),
+                    ),
                   ],
                 ),
-                padding: EdgeInsets.all(40),
-                child: Icon(
-                  _isRecording ? Icons.stop : Icons.mic,
-                  size: 60,
-                  color: _isRecording ? Colors.white : Colors.blueAccent,
-                ),
               ),
-            ),
-
-            SizedBox(height: 40),
-
-            // ── Zone de résultat ─────────────────────────────────────────
-            _buildResultSection(),
-          ],
+              const SizedBox(height: 40),
+              if (_status == _Status.notFound)
+                const Text(
+                  'Song not recognized.\nMove closer to the speaker and try again.',
+                  textAlign: TextAlign.center,
+                ),
+              if (_status == _Status.error)
+                const Text('Something went wrong. Check your connection.'),
+              if (_status == _Status.noMicrophone) ...[
+                const Text('Microphone access is required.'),
+                TextButton(
+                  onPressed: openAppSettings,
+                  child: const Text('Open settings'),
+                ),
+              ],
+              if (_song != null && !listening && !busy)
+                Card(child: SongTile(_song!, onTap: () => _openLyrics(_song!))),
+            ],
+          ),
         ),
       ),
     );
-  }
-
-  /// Construit la partie basse de l'écran selon l'état actuel.
-  Widget _buildResultSection() {
-    // Pendant l'envoi au serveur
-    if (_isRecognizing) {
-      return Column(
-        children: [
-          CircularProgressIndicator(color: Colors.white),
-          SizedBox(height: 16),
-          Text(
-            "Recognizing...",
-            style: TextStyle(color: Colors.white, fontSize: 15),
-          ),
-        ],
-      );
-    }
-
-    // Chanson reconnue ✅
-    if (_recognitionSuccess == true && _recognizedSong != null) {
-      final albumPic = _recognizedSong!["album_pic"] ?? "";
-      final title = _recognizedSong!["title"] ?? "Unknown";
-      final artist = _recognizedSong!["artist"] ?? "Unknown";
-
-      return Container(
-        margin: EdgeInsets.symmetric(horizontal: 32),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4))
-          ],
-        ),
-        child: Column(
-          children: [
-            // Pochette d'album
-            if (albumPic.isNotEmpty)
-              ClipRRect(
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-                child: Image.network(
-                  albumPic,
-                  height: 160,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    height: 80,
-                    color: Colors.grey[200],
-                    child: Icon(Icons.music_note, size: 48, color: Colors.grey),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    artist,
-                    style: TextStyle(fontSize: 15, color: Colors.grey[600]),
-                    textAlign: TextAlign.center,
-                  ),
-                  SizedBox(height: 16),
-                  // Si on a un songmid → on peut afficher les paroles directement
-                  // Sinon → on propose d'aller chercher manuellement dans l'onglet Search
-                  if (_recognizedSong!["songmid"] != null)
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blueAccent,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        padding: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                      ),
-                      icon: Icon(Icons.lyrics_outlined),
-                      label: Text("View Lyrics"),
-                      onPressed: _openLyrics,
-                    )
-                  else
-                    Column(
-                      children: [
-                        Text(
-                          "Lyrics not found on QQ Music",
-                          style: TextStyle(color: Colors.grey[600], fontSize: 13),
-                        ),
-                        SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: Colors.blueAccent),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          icon: Icon(Icons.search, color: Colors.blueAccent),
-                          label: Text("Search manually",
-                              style: TextStyle(color: Colors.blueAccent)),
-                          // Redirige vers l'onglet Search — l'utilisateur peut taper le titre
-                          onPressed: () {
-                            DefaultTabController.of(context)?.animateTo(1);
-                          },
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    // Pas trouvé ❌
-    if (_recognitionSuccess == false) {
-      return Column(
-        children: [
-          Icon(Icons.music_off, size: 48, color: Colors.white54),
-          SizedBox(height: 12),
-          Text(
-            "Song not recognized.\nTry again in a quieter place.",
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white70, fontSize: 15),
-          ),
-        ],
-      );
-    }
-
-    // État initial — rien à afficher
-    return SizedBox.shrink();
   }
 }

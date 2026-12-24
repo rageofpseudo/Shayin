@@ -1,5 +1,32 @@
 # shayin
 
+A Shazam-like app for **Chinese and Japanese** songs: tap, listen, sing along.
+
+## What the app does
+- Records 10 s, sends it to the backend (`/recognize`), opens the lyrics directly.
+- Chinese: hanzi + pinyin. Japanese: original text + romaji.
+- Synced lyrics ("Sing along"): auto-scroll, tap a line to resync.
+
+## Lyrics sources
+| Source | Used for |
+|---|---|
+| NetEase (unofficial API) | synced lyrics, human-written romaji |
+| LRCLIB | synced lyrics fallback |
+| Shayin backend (QQ Music) | translations, fallback lyrics, favorites, history |
+
+Without NetEase romaji, only kana are converted on the phone; kanji stay as they are.
+
+## Run
+```
+flutter pub get
+flutter test
+flutter run
+```
+
+---
+
+# Original notes
+
 A kind of shazam project, but I actually want to have an app that recognize chinese song
 and give me the pinyin fast. 
 
