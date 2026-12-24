@@ -3,16 +3,23 @@
 A Shazam-like app for **Chinese and Japanese** songs: tap, listen, sing along.
 
 ## What the app does
-- Records 10 s, sends it to the backend (`/recognize`), opens the lyrics directly.
+- Records 10 s, identifies it with ACRCloud, opens the lyrics directly.
 - Chinese: hanzi + pinyin. Japanese: original text + romaji.
 - Synced lyrics ("Sing along"): auto-scroll, tap a line to resync.
+- No server: everything runs in the app. Favorites and history stay on the phone.
 
-## Lyrics sources
+## Setup
+Recognition needs your own ACRCloud keys: create an "Audio & Video Recognition"
+project on console.acrcloud.com, then enter host, access key and access secret in
+the app's settings (gear icon). Never commit them. Search and lyrics need no key.
+
+## Sources
 | Source | Used for |
 |---|---|
-| NetEase (unofficial API) | synced lyrics, human-written romaji |
-| LRCLIB | synced lyrics fallback |
-| Shayin backend (QQ Music) | translations, fallback lyrics, favorites, history |
+| ACRCloud | recognition |
+| NetEase (unofficial API) | search, synced lyrics, romaji, Chinese translation |
+| QQ Music (unofficial API) | search, lyrics, Chinese translation |
+| LRCLIB | lyrics fallback |
 
 Without NetEase romaji, only kana are converted on the phone; kanji stay as they are.
 

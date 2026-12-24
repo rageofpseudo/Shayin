@@ -40,6 +40,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   lpinyin: ^2.0.3
   kana_kit: ^2.1.1
+  shared_preferences: ^2.5.5
+  flutter_secure_storage: ^10.3.4
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:

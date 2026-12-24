@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 
-import 'api.dart';
 import 'lyrics_page.dart';
 import 'models.dart';
+import 'services.dart';
 import 'song_tile.dart';
 
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, required this.api, this.initialQuery});
+  const SearchPage({super.key, required this.services, this.initialQuery});
 
-  final ShayinApi api;
+  final Services services;
   final String? initialQuery;
 
   @override
@@ -29,7 +29,7 @@ class _SearchPageState extends State<SearchPage> {
     final query = _controller.text.trim();
     if (query.isEmpty) return;
     setState(() {
-      _results = widget.api.search(query);
+      _results = widget.services.sources.search(query);
     });
   }
 
@@ -79,13 +79,7 @@ class _SearchPageState extends State<SearchPage> {
                   itemCount: songs.length,
                   itemBuilder: (context, i) => SongTile(
                     songs[i],
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            LyricsPage(api: widget.api, song: songs[i]),
-                      ),
-                    ),
+                    onTap: () => openLyrics(context, widget.services, songs[i]),
                   ),
                 );
               },

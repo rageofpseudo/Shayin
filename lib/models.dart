@@ -1,33 +1,59 @@
+import 'matching.dart';
+
 /// Une chanson telle que l'app la manipule, quelle que soit sa provenance.
 class Song {
   const Song({
     required this.title,
     required this.artist,
-    this.songmid,
     this.albumPic = '',
+    this.neteaseId,
+    this.qqMid,
     this.startOffset,
     this.recognizedAt,
   });
 
   final String title;
   final String artist;
-
-  /// Identifiant QQ Music. `null` si QQ n'a pas le morceau : dans ce cas pas de
-  /// favori possible, mais les paroles peuvent venir des autres sources.
-  final String? songmid;
   final String albumPic;
 
-  /// Position dans le morceau au début de l'enregistrement, si le serveur la
-  /// renvoie (`play_offset_ms`). Sert à caler le karaoké tout seul.
+  /// Identifiants chez les sources, quand la chanson vient de la recherche :
+  /// les paroles sont alors prises directement, sans deviner.
+  final String? neteaseId;
+  final String? qqMid;
+
+  /// Position dans le morceau à l'instant [recognizedAt], pour caler le
+  /// karaoké tout seul après une reconnaissance.
   final Duration? startOffset;
   final DateTime? recognizedAt;
 
-  /// Lit une entrée de `/searchQQ` (`id`), `/favorites` ou `/history` (`songmid`).
+  Song merge(Song other) => Song(
+    title: title,
+    artist: artist,
+    albumPic: albumPic.isEmpty ? other.albumPic : albumPic,
+    neteaseId: neteaseId ?? other.neteaseId,
+    qqMid: qqMid ?? other.qqMid,
+  );
+
+  /// Identité d'une chanson pour les favoris et l'historique.
+  String get key {
+    String part(String v) => normalize(v).isEmpty ? v : normalize(v);
+    return '${part(title)}|${part(artist)}';
+  }
+
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'artist': artist,
+    'albumPic': albumPic,
+    'neteaseId': neteaseId,
+    'qqMid': qqMid,
+  };
+
   factory Song.fromJson(Map<String, dynamic> json) => Song(
-    title: (json['title'] ?? 'Unknown').toString(),
-    artist: (json['artist'] ?? 'Unknown').toString(),
-    songmid: (json['songmid'] ?? json['id'])?.toString(),
-    albumPic: (json['album_pic'] ?? '').toString(),
+    title: json['title'] as String,
+    artist: json['artist'] as String,
+    albumPic: json['albumPic'] as String? ?? '',
+    neteaseId: json['neteaseId'] as String?,
+    qqMid: json['qqMid'] as String?,
   );
 }
 

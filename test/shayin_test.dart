@@ -4,64 +4,72 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:shayin/api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shayin/acrcloud.dart';
+import 'package:shayin/library.dart';
 import 'package:shayin/lrc.dart';
 import 'package:shayin/lyrics_page.dart';
-import 'package:shayin/lyrics_repository.dart';
 import 'package:shayin/main.dart';
 import 'package:shayin/matching.dart';
 import 'package:shayin/models.dart';
 import 'package:shayin/romanize.dart';
+import 'package:shayin/services.dart';
+import 'package:shayin/sources.dart';
 
-http.Response json(Object body) => http.Response.bytes(
-  utf8.encode(jsonEncode(body)),
-  200,
-  headers: {'content-type': 'application/json'},
-);
+http.Response json(Object body) =>
+    http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
 
-/// Faux NetEase + faux serveur Shayin.
-ShayinApi fakeApi({bool neteaseDown = false}) => ShayinApi(
-  retryDelay: Duration.zero,
-  client: MockClient((request) async {
+MusicSources fakeSources({bool neteaseDown = false}) => MusicSources(
+  MockClient((request) async {
     final path = request.url.path;
-    if (request.url.host == 'music.163.com') {
-      if (neteaseDown) return http.Response('', 500);
-      if (path.endsWith('search/get')) {
+    switch (request.url.host) {
+      case 'music.163.com':
+        if (neteaseDown) return http.Response('', 500);
+        if (path.endsWith('cloudsearch/pc')) {
+          return json({
+            'result': {
+              'songs': [
+                {
+                  'id': 1,
+                  'name': '夜に駆ける',
+                  'ar': [
+                    {'name': 'YOASOBI'},
+                  ],
+                },
+              ],
+            },
+          });
+        }
         return json({
-          'result': {
-            'songs': [
-              {
-                'id': 1,
-                'name': '夜に駆ける',
-                'artists': [
-                  {'name': 'YOASOBI'},
+          'lrc': {'lyric': '[00:01.00]沈むように\n[00:05.00]二人だけの'},
+          'romalrc': {'lyric': '[00:01.00]shizumu you ni'},
+          'tlyric': {'lyric': '[00:01.00]像沉溺一般'},
+        });
+      case 'c.y.qq.com':
+        if (path.contains('smartbox')) {
+          return json({
+            'data': {
+              'song': {
+                'itemlist': [
+                  {'name': '夜に駆ける', 'singer': 'YOASOBI', 'mid': 'q'},
                 ],
               },
-            ],
-          },
-        });
-      }
-      return json({
-        'lrc': {'lyric': '[00:01.00]沈むように\n[00:05.00]二人だけの'},
-        'romalrc': {'lyric': '[00:01.00]shizumu you ni'},
-      });
+            },
+          });
+        }
+        return json({'lyric': '[00:01.00]沈むように', 'trans': '[00:01.00]//'});
+      default:
+        return json([]);
     }
-    if (path == '/lyricsQQ') {
-      return json({
-        'lyrics_lines': [
-          {'hanzi': '沈むように', 'pinyin': 'chén', 'translation': 'As if sinking'},
-        ],
-      });
-    }
-    if (path.startsWith('/favorites/check')) {
-      return json({'is_favorite': false});
-    }
-    if (request.url.host == 'lrclib.net') return json([]);
-    return json([]);
   }),
 );
 
-const song = Song(title: '夜に駆ける', artist: 'YOASOBI', songmid: 'abc');
+Future<Services> fakeServices() async {
+  SharedPreferences.setMockInitialValues({});
+  return Services(library: await Library.load(), sources: fakeSources());
+}
+
+const song = Song(title: '夜に駆ける', artist: 'YOASOBI');
 
 void main() {
   test('language, pinyin and romaji', () {
@@ -97,34 +105,74 @@ void main() {
     expect(normalize('愛'), normalize('爱'));
   });
 
-  test('synced romaji first, then translations from the server', () async {
-    final results = await LyricsRepository(fakeApi()).load(song).toList();
-    expect(results, hasLength(2));
-    expect(results.last.language, LyricsLanguage.japanese);
-    expect(results.last.lines.first.reading, 'shizumu you ni');
-    expect(results.last.lines.first.translation, 'As if sinking');
-    // Pas de romalrc pour la 2e ligne : repli sur les kana seuls.
-    expect(results.last.lines.last.reading, '二人 dakeno');
+  test('NetEase romaji and translation, kana fallback', () async {
+    final lyrics = (await fakeSources().lyrics(song))!;
+    expect(lyrics.source, 'NetEase');
+    expect(lyrics.lines.first.reading, 'shizumu you ni');
+    expect(lyrics.lines.first.translation, '像沉溺一般');
+    expect(lyrics.lines.last.reading, '二人 dakeno');
   });
 
-  test('falls back to the server without Chinese pinyin on Japanese', () async {
-    final lyrics = await LyricsRepository(
-      fakeApi(neteaseDown: true),
-    ).load(song).single;
+  test('QQ takes over when NetEase is down, search too', () async {
+    final sources = fakeSources(neteaseDown: true);
+    final lyrics = (await sources.lyrics(song))!;
     expect(lyrics.source, 'QQ Music');
-    expect(lyrics.isSynced, isFalse);
-    expect(lyrics.lines.single.reading, isNot(contains('chén')));
+    expect(lyrics.lines.single.translation, '');
+    expect((await sources.search('夜')).single.qqMid, 'q');
+  });
+
+  test('ACRCloud signature and answers', () {
+    const c = AcrCredentials(host: 'h', accessKey: 'key', secret: 'secret');
+    // Valeur de référence calculée avec le module hmac de Python.
+    expect(AcrCloud.sign(c, '1'), '/TSTvdJEjUZvXC0I8bICT016n2E=');
+    expect(AcrCloud.parse('{"status":{"code":1001}}'), isNull);
+    expect(
+      () => AcrCloud.parse('{"status":{"code":3001}}'),
+      throwsA(isA<AcrError>()),
+    );
+    final found = AcrCloud.parse(
+      jsonEncode({
+        'status': {'code': 0},
+        'metadata': {
+          'music': [
+            {
+              'title': 'Lemon',
+              'artists': [
+                {'name': '米津玄師'},
+              ],
+              'db_begin_time_offset_ms': 30000,
+              'sample_begin_time_offset_ms': 500,
+            },
+          ],
+        },
+      }),
+    )!;
+    expect(found.artist, '米津玄師');
+    expect(found.atStart, const Duration(milliseconds: 29500));
+  });
+
+  test('favorites and history survive a restart', () async {
+    final library = (await fakeServices()).library;
+    library.toggleFavorite(song);
+    library.addToHistory(song);
+    library.addToHistory(song);
+    final again = await Library.load();
+    expect(again.favorites.single.title, '夜に駆ける');
+    expect(again.history, hasLength(1));
   });
 
   testWidgets('app starts', (tester) async {
-    await tester.pumpWidget(MyApp(api: fakeApi()));
+    await tester.pumpWidget(MyApp(services: await fakeServices()));
     expect(find.text('Tap to recognize a song'), findsOneWidget);
   });
 
-  testWidgets('lyrics page shows romaji and syncs on tap', (tester) async {
+  testWidgets('lyrics page shows romaji, syncs on tap, saves history', (
+    tester,
+  ) async {
+    final services = await fakeServices();
     await tester.pumpWidget(
       MaterialApp(
-        home: LyricsPage(api: fakeApi(), song: song),
+        home: LyricsPage(services: services, song: song),
       ),
     );
     await tester.pumpAndSettle();
@@ -134,5 +182,6 @@ void main() {
     expect(find.text('Pause'), findsOneWidget);
     await tester.tap(find.text('Pause'));
     await tester.pumpAndSettle();
+    expect(services.library.history, hasLength(1));
   });
 }

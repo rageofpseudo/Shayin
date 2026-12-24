@@ -3,16 +3,23 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'api.dart';
-import 'lyrics_repository.dart';
 import 'models.dart';
 import 'romanize.dart';
 import 'search_page.dart';
+import 'services.dart';
+
+Future<void> openLyrics(BuildContext context, Services services, Song song) =>
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LyricsPage(services: services, song: song),
+      ),
+    );
 
 class LyricsPage extends StatefulWidget {
-  const LyricsPage({super.key, required this.api, required this.song});
+  const LyricsPage({super.key, required this.services, required this.song});
 
-  final ShayinApi api;
+  final Services services;
   final Song song;
 
   @override
@@ -23,8 +30,6 @@ class _LyricsPageState extends State<LyricsPage> {
   Lyrics? _lyrics;
   bool _loading = true;
   bool _failed = false;
-  bool? _favorite;
-  StreamSubscription<Lyrics>? _subscription;
 
   // Réglages d'affichage.
   bool _showText = true;
@@ -44,65 +49,43 @@ class _LyricsPageState extends State<LyricsPage> {
   @override
   void initState() {
     super.initState();
+    // Après la construction : l'historique notifie d'autres écrans.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => widget.services.library.addToHistory(widget.song),
+    );
     _load();
-    _loadFavorite();
   }
 
-  void _load() {
+  Future<void> _load() async {
     setState(() {
       _loading = true;
       _failed = false;
     });
-    _subscription?.cancel();
-    _subscription = LyricsRepository(widget.api)
-        .load(widget.song)
-        .listen(
-          (lyrics) {
-            final first = _lyrics == null;
-            setState(() {
-              _lyrics = lyrics;
-              _keys = List.generate(lyrics.lines.length, (_) => GlobalKey());
-            });
-            // Morceau reconnu avec sa position : le défilement démarre tout seul.
-            final offset = widget.song.startOffset;
-            final since = widget.song.recognizedAt;
-            if (first && lyrics.isSynced && offset != null && since != null) {
-              _seek(offset + DateTime.now().difference(since));
-              _play();
-            }
-          },
-          onError: (Object e) => setState(() {
-            _failed = true;
-            _loading = false;
-          }),
-          onDone: () => setState(() => _loading = false),
-        );
-  }
-
-  Future<void> _loadFavorite() async {
-    final id = widget.song.songmid;
-    if (id == null) return;
     try {
-      final value = await widget.api.isFavorite(id);
-      if (mounted) setState(() => _favorite = value);
-    } catch (_) {
-      if (mounted) setState(() => _favorite = false);
-    }
-  }
-
-  Future<void> _toggleFavorite() async {
-    final wasFavorite = _favorite!;
-    setState(() => _favorite = !wasFavorite);
-    try {
-      wasFavorite
-          ? await widget.api.removeFavorite(widget.song.songmid!)
-          : await widget.api.addFavorite(widget.song);
-    } catch (_) {
+      final lyrics = await widget.services.sources.lyrics(widget.song);
       if (!mounted) return;
-      setState(() => _favorite = wasFavorite);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not update favorites')),
-      );
+      setState(() {
+        _lyrics = lyrics;
+        _keys = List.generate(lyrics?.lines.length ?? 0, (_) => GlobalKey());
+        _loading = false;
+      });
+      // Morceau reconnu avec sa position : le défilement démarre tout seul.
+      final offset = widget.song.startOffset;
+      final since = widget.song.recognizedAt;
+      if (lyrics != null &&
+          lyrics.isSynced &&
+          offset != null &&
+          since != null) {
+        _seek(offset + DateTime.now().difference(since));
+        _play();
+      }
+    } catch (e) {
+      debugPrint('Lyrics failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _failed = true;
+        _loading = false;
+      });
     }
   }
 
@@ -147,7 +130,6 @@ class _LyricsPageState extends State<LyricsPage> {
 
   @override
   void dispose() {
-    _subscription?.cancel();
     _ticker?.cancel();
     super.dispose();
   }
@@ -193,13 +175,19 @@ class _LyricsPageState extends State<LyricsPage> {
           ],
         ),
         actions: [
-          if (_favorite != null)
-            IconButton(
-              tooltip: 'Favorite',
-              icon: Icon(_favorite! ? Icons.favorite : Icons.favorite_border),
-              color: _favorite! ? Colors.red : null,
-              onPressed: _toggleFavorite,
-            ),
+          ListenableBuilder(
+            listenable: widget.services.library,
+            builder: (context, _) {
+              final favorite = widget.services.library.isFavorite(widget.song);
+              return IconButton(
+                tooltip: 'Favorite',
+                icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
+                color: favorite ? Colors.red : null,
+                onPressed: () =>
+                    widget.services.library.toggleFavorite(widget.song),
+              );
+            },
+          ),
           PopupMenuButton<String>(
             onSelected: (value) {
               switch (value) {
@@ -214,7 +202,7 @@ class _LyricsPageState extends State<LyricsPage> {
                     context,
                     MaterialPageRoute(
                       builder: (_) => SearchPage(
-                        api: widget.api,
+                        services: widget.services,
                         initialQuery: widget.song.title,
                       ),
                     ),
@@ -282,15 +270,15 @@ class _LyricsPageState extends State<LyricsPage> {
                 _showReading,
                 (v) => setState(() => _showReading = v),
               ),
-              chip(
-                'English',
-                _showTranslation,
-                (v) => setState(() => _showTranslation = v),
-              ),
+              if (lyrics.lines.any((l) => l.translation.isNotEmpty))
+                chip(
+                  '中文翻译',
+                  _showTranslation,
+                  (v) => setState(() => _showTranslation = v),
+                ),
             ],
           ),
         ),
-        if (_loading) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),

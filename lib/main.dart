@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
 
-import 'api.dart';
+import 'library.dart';
 import 'recorder.dart';
 import 'saved_songs_page.dart';
 import 'search_page.dart';
+import 'services.dart';
 
-void main() => runApp(const MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(MyApp(services: Services(library: await Library.load())));
+}
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key, this.api});
+  const MyApp({super.key, required this.services});
 
-  final ShayinApi? api;
+  final Services services;
 
   @override
   Widget build(BuildContext context) {
@@ -25,15 +29,15 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
-      home: MainScreen(api: api ?? ShayinApi()),
+      home: MainScreen(services: services),
     );
   }
 }
 
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key, required this.api});
+  const MainScreen({super.key, required this.services});
 
-  final ShayinApi api;
+  final Services services;
 
   @override
   State<MainScreen> createState() => _MainScreenState();
@@ -45,29 +49,15 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // Reconnaissance et recherche restent en mémoire quand on change
-      // d'onglet ; favoris et historique sont rechargés à chaque visite.
+      // Les onglets restent en mémoire ; favoris et historique se mettent à
+      // jour tout seuls quand la bibliothèque change.
       body: IndexedStack(
         index: _index,
         children: [
-          RecorderPage(api: widget.api),
-          SearchPage(api: widget.api),
-          if (_index == 2)
-            SavedSongsPage(
-              key: const ValueKey('favorites'),
-              api: widget.api,
-              favorites: true,
-            )
-          else
-            const SizedBox.shrink(),
-          if (_index == 3)
-            SavedSongsPage(
-              key: const ValueKey('history'),
-              api: widget.api,
-              favorites: false,
-            )
-          else
-            const SizedBox.shrink(),
+          RecorderPage(services: widget.services),
+          SearchPage(services: widget.services),
+          SavedSongsPage(services: widget.services, favorites: true),
+          SavedSongsPage(services: widget.services, favorites: false),
         ],
       ),
       bottomNavigationBar: NavigationBar(

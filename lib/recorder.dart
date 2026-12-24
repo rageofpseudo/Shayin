@@ -1,20 +1,23 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'api.dart';
+import 'acrcloud.dart';
 import 'lyrics_page.dart';
 import 'matching.dart';
 import 'models.dart';
+import 'services.dart';
+import 'settings_page.dart';
 import 'song_tile.dart';
 
 class RecorderPage extends StatefulWidget {
-  const RecorderPage({super.key, required this.api});
+  const RecorderPage({super.key, required this.services});
 
-  final ShayinApi api;
+  final Services services;
 
   @override
   State<RecorderPage> createState() => _RecorderPageState();
@@ -31,9 +34,21 @@ class _RecorderPageState extends State<RecorderPage> {
   Song? _song;
   Timer? _autoStop;
   DateTime? _startedAt;
+  AcrCredentials? _credentials;
+  String _errorText = '';
+
+  Future<void> _openSettings() => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => SettingsPage(store: widget.services.credentials),
+    ),
+  );
 
   Future<void> _start() async {
     try {
+      _credentials = await widget.services.credentials.read();
+      if (!mounted) return;
+      if (_credentials == null) return _openSettings();
       // Demandé au premier appui : un refus peut ainsi être corrigé ensuite.
       if (!(await Permission.microphone.request()).isGranted) {
         setState(() => _status = _Status.noMicrophone);
@@ -57,7 +72,7 @@ class _RecorderPageState extends State<RecorderPage> {
       });
     } catch (e) {
       debugPrint('Recording failed: $e');
-      if (mounted) setState(() => _status = _Status.error);
+      _fail('Could not use the microphone.');
     }
   }
 
@@ -66,67 +81,68 @@ class _RecorderPageState extends State<RecorderPage> {
     _autoStop?.cancel();
     setState(() => _status = _Status.searching);
     try {
+      final stoppedAt = DateTime.now();
       final path = await _recorder.stopRecorder();
-      final data = await widget.api.recognize(path!);
+      final found = await widget.services.acr.identify(
+        await File(path!).readAsBytes(),
+        _credentials!,
+      );
       if (!mounted) return;
-      if (data == null) {
+      if (found == null) {
         setState(() => _status = _Status.notFound);
         return;
       }
-      final song = await _resolve(data);
+      final song = await _withArtwork(found, stoppedAt);
       if (!mounted) return;
       setState(() {
         _status = _Status.idle;
         _song = song;
       });
-      _openLyrics(song);
+      openLyrics(context, widget.services, song);
+    } on AcrError catch (e) {
+      _fail(e.message);
     } catch (e) {
       debugPrint('Recognition failed: $e');
-      if (mounted) setState(() => _status = _Status.error);
+      _fail('Something went wrong. Check your connection.');
     }
   }
 
-  /// Cherche le morceau reconnu sur QQ Music pour obtenir `songmid` et pochette.
-  /// Un résultat qui ne correspond pas est ignoré, pour ne pas afficher les
-  /// paroles d'une autre chanson.
-  Future<Song> _resolve(Map<String, dynamic> data) async {
-    final title = '${data['title'] ?? ''}';
-    final artist = '${data['artist'] ?? ''}';
-    final offset = data['play_offset_ms'];
-    Song? found;
+  void _fail(String message) {
+    if (!mounted) return;
+    setState(() {
+      _status = _Status.error;
+      _errorText = message;
+    });
+  }
+
+  /// ACRCloud ne donne pas de pochette : on la prend sur NetEase, seulement si
+  /// le titre et l'artiste correspondent.
+  Future<Song> _withArtwork(Recognized r, DateTime stoppedAt) async {
+    var picture = '';
     try {
-      final cleaned = title.replaceAll(RegExp(r'[\(（][^)）]*[\)）]'), '').trim();
-      for (final query in ['$cleaned $artist', cleaned]) {
-        found = bestMatch<Song>(
-          await widget.api.search(query),
-          title: title,
-          artist: artist,
-          titleOf: (s) => s.title,
-          artistOf: (s) => s.artist,
-        )?.item;
-        if (found != null) break;
-      }
+      final songs = await widget.services.sources.searchNetease(
+        '${r.title} ${r.artist}',
+      );
+      picture =
+          bestMatch<Song>(
+            songs,
+            title: r.title,
+            artist: r.artist,
+            titleOf: (s) => s.title,
+            artistOf: (s) => s.artist,
+          )?.item.albumPic ??
+          '';
     } catch (e) {
-      debugPrint('QQ search failed: $e');
+      debugPrint('No artwork: $e');
     }
     return Song(
-      title: found?.title ?? title,
-      artist: found?.artist ?? artist,
-      songmid: found?.songmid,
-      albumPic: found?.albumPic ?? '',
-      startOffset: offset is num
-          ? Duration(milliseconds: offset.toInt())
-          : null,
-      recognizedAt: _startedAt,
+      title: r.title,
+      artist: r.artist,
+      albumPic: picture,
+      startOffset: r.atStart ?? r.atEnd,
+      recognizedAt: r.atStart != null ? _startedAt : stoppedAt,
     );
   }
-
-  void _openLyrics(Song song) => Navigator.push(
-    context,
-    MaterialPageRoute(
-      builder: (_) => LyricsPage(api: widget.api, song: song),
-    ),
-  );
 
   @override
   void dispose() {
@@ -141,6 +157,15 @@ class _RecorderPageState extends State<RecorderPage> {
     final listening = _status == _Status.listening;
     final busy = _status == _Status.searching;
     return Scaffold(
+      appBar: AppBar(
+        actions: [
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: _openSettings,
+          ),
+        ],
+      ),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(32),
@@ -198,7 +223,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   textAlign: TextAlign.center,
                 ),
               if (_status == _Status.error)
-                const Text('Something went wrong. Check your connection.'),
+                Text(_errorText, textAlign: TextAlign.center),
               if (_status == _Status.noMicrophone) ...[
                 const Text('Microphone access is required.'),
                 TextButton(
@@ -207,7 +232,12 @@ class _RecorderPageState extends State<RecorderPage> {
                 ),
               ],
               if (_song != null && !listening && !busy)
-                Card(child: SongTile(_song!, onTap: () => _openLyrics(_song!))),
+                Card(
+                  child: SongTile(
+                    _song!,
+                    onTap: () => openLyrics(context, widget.services, _song!),
+                  ),
+                ),
             ],
           ),
         ),
