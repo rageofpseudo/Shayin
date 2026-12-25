@@ -1,5 +1,5 @@
 name: shayin
-description: "A new Flutter project."
+description: "Shazam-like for Chinese and Japanese songs, with pinyin and romaji."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -33,12 +33,17 @@ dependencies:
   flutter_sound: ^9.2.13   # or latest version
   path_provider: ^2.0.15   # or latest
   http: ^1.1.0  
-  logging: ^1.3.0
   permission_handler: ^11.3.1 # for permission at runtime
   
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  lpinyin: ^2.0.3
+  kana_kit: ^2.1.1
+  shared_preferences: ^2.5.5
+  flutter_secure_storage: ^10.3.4
+  crypto: ^3.0.8
+  google_mlkit_translation: ^0.14.0
 
 dev_dependencies:
   flutter_test:

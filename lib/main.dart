@@ -1,95 +1,73 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_sound/flutter_sound.dart';
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
-import 'package:http/http.dart' as http;
-import 'package:permission_handler/permission_handler.dart';
-import 'dart:developer' as dev;
-import 'package:logging/logging.dart';
 
-
-import 'search_page.dart';
+import 'library.dart';
 import 'recorder.dart';
-import 'fav_page.dart';
-import 'history_page.dart';
+import 'saved_songs_page.dart';
+import 'search_page.dart';
+import 'services.dart';
 
-final log = Logger('ExampleLogger');
-
-void main() {
-  Logger.root.level = Level.ALL;
-  Logger.root.onRecord.listen((record) {
-    dev.log(record.message, 
-    name: record.loggerName,
-    level: record.level.value,
-    time: record.time,
-    error: record.error,
-    sequenceNumber: record.sequenceNumber,
-    stackTrace: record.stackTrace,
-    zone: record.zone,
-    );
-  });
-  runApp(MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(MyApp(services: Services(library: await Library.load())));
 }
 
 class MyApp extends StatelessWidget {
-  final String serverBaseUrl = "https://backend-shayin.onrender.com";
+  const MyApp({super.key, required this.services});
+
+  final Services services;
 
   @override
   Widget build(BuildContext context) {
+    ThemeData theme(Brightness brightness) => ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: Colors.deepPurple,
+        brightness: brightness,
+      ),
+    );
     return MaterialApp(
-      title: 'Audio Recognizer',
+      title: 'Shayin',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(primarySwatch: Colors.blue),
-      home: MainScreen(serverBaseUrl: serverBaseUrl),
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      home: MainScreen(services: services),
     );
   }
 }
 
 class MainScreen extends StatefulWidget {
-  final String serverBaseUrl;
+  const MainScreen({super.key, required this.services});
 
-  const MainScreen({required this.serverBaseUrl});
+  final Services services;
 
   @override
-  _MainScreenState createState() => _MainScreenState();
+  State<MainScreen> createState() => _MainScreenState();
 }
 
 class _MainScreenState extends State<MainScreen> {
-  int _selectedIndex = 0;
+  int _index = 0;
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      RecorderPage(serverUrl: "${widget.serverBaseUrl}/recognize"),
-      SongSearchPage(serverUrl: widget.serverBaseUrl),
-      FavoritesPage(serverUrl: widget.serverBaseUrl),
-      HistoryPage(serverUrl: widget.serverBaseUrl),
-    ];
-
     return Scaffold(
-      body: pages[_selectedIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedIndex,
-        fixedColor: Color(  0xFF2196F3),
-        onTap: (index) => setState(() => _selectedIndex = index),
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.mic),
-            backgroundColor: Colors.deepOrange,
-            label: "Recognize",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.search),
-            label: "Search",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.favorite),
-            label: "Favorites",
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.history),
-            label: "History",
-          ),
+      // Les onglets restent en mémoire ; favoris et historique se mettent à
+      // jour tout seuls quand la bibliothèque change.
+      body: IndexedStack(
+        index: _index,
+        children: [
+          RecorderPage(services: widget.services),
+          SearchPage(services: widget.services),
+          SavedSongsPage(services: widget.services, favorites: true),
+          SavedSongsPage(services: widget.services, favorites: false),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.mic), label: 'Recognize'),
+          NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
+          NavigationDestination(icon: Icon(Icons.favorite), label: 'Favorites'),
+          NavigationDestination(icon: Icon(Icons.history), label: 'History'),
         ],
       ),
     );

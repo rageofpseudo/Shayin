@@ -1,5 +1,48 @@
 # shayin
 
+A Shazam-like app for **Chinese and Japanese** songs: tap, listen, sing along.
+
+## What the app does
+- Records 10 s, identifies it with ACRCloud, opens the lyrics directly.
+- Chinese: hanzi + pinyin. Japanese: original text + romaji.
+- Synced lyrics ("Sing along"): auto-scroll, tap a line to resync.
+- French or English translation, made on the phone (Google ML Kit): tap
+  Français or English above the lyrics. The first time, it downloads a language
+  model (about 30 MB each) and needs to be online. The choice is remembered.
+- No server: everything runs in the app. Favorites and history stay on the phone.
+
+## Setup
+Recognition needs your own ACRCloud keys: create an "Audio & Video Recognition"
+project on console.acrcloud.com, then enter host, access key and access secret in
+the app's settings (gear icon). Never commit them. Search and lyrics need no key.
+
+## Sources
+| Source | Used for |
+|---|---|
+| ACRCloud | recognition |
+| NetEase (unofficial API) | search, synced lyrics, romaji, Chinese translation |
+| QQ Music (unofficial API) | search, lyrics, Chinese translation |
+| LRCLIB | lyrics fallback |
+| Google ML Kit (on the phone) | French / English translation |
+
+Machine translations are labelled "translated by Google". Before publishing the
+app, check Google's usage rules for ML Kit translation (badge and disclaimer):
+developers.google.com/ml-kit/language/translation/translation-terms
+
+Without NetEase romaji, only kana are converted on the phone; kanji stay as they are.
+
+## Run
+```
+flutter pub get
+flutter test
+flutter run
+```
+iOS needs version 15.5 or later (required by ML Kit).
+
+---
+
+# Original notes
+
 A kind of shazam project, but I actually want to have an app that recognize chinese song
 and give me the pinyin fast. 
 
