@@ -64,3 +64,6 @@ String readingFor(String text, LyricsLanguage language) => switch (language) {
 };
 
 bool hasUnreadKanji(String reading) => _han.hasMatch(reading);
+
+bool hasChineseOrJapanese(String text) =>
+    _han.hasMatch(text) || _kana.hasMatch(text);

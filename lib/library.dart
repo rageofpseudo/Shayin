@@ -25,6 +25,14 @@ class Library extends ChangeNotifier {
       Song.fromJson(jsonDecode(s) as Map<String, dynamic>),
   ];
 
+  /// Langue de la traduction faite sur le téléphone (« fr », « en »), ou
+  /// `null` si elle est coupée.
+  String? get translationCode => _prefs.getString('translation');
+
+  set translationCode(String? code) => code == null
+      ? _prefs.remove('translation')
+      : _prefs.setString('translation', code);
+
   bool isFavorite(Song song) => favorites.any((s) => s.key == song.key);
 
   void toggleFavorite(Song song) {

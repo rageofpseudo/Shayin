@@ -7,6 +7,7 @@ import 'models.dart';
 import 'romanize.dart';
 import 'search_page.dart';
 import 'services.dart';
+import 'translator.dart';
 
 Future<void> openLyrics(BuildContext context, Services services, Song song) =>
     Navigator.push(
@@ -26,6 +27,9 @@ class LyricsPage extends StatefulWidget {
   State<LyricsPage> createState() => _LyricsPageState();
 }
 
+/// Où en est la traduction faite sur le téléphone.
+enum _Translation { downloading, running, done, failed }
+
 class _LyricsPageState extends State<LyricsPage> {
   Lyrics? _lyrics;
   bool _loading = true;
@@ -36,6 +40,12 @@ class _LyricsPageState extends State<LyricsPage> {
   bool _showReading = true;
   bool _showTranslation = true;
   double _scale = 1;
+
+  // Traduction sur le téléphone, ligne à ligne avec [_lyrics].
+  TranslationTarget? _target;
+  List<String> _translated = [];
+  _Translation? _translation;
+  int _translationRun = 0;
 
   // Karaoké : position = point de départ + chronomètre.
   final _watch = Stopwatch();
@@ -49,6 +59,9 @@ class _LyricsPageState extends State<LyricsPage> {
   @override
   void initState() {
     super.initState();
+    _target = TranslationTarget.fromCode(
+      widget.services.library.translationCode,
+    );
     // Après la construction : l'historique notifie d'autres écrans.
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => widget.services.library.addToHistory(widget.song),
@@ -69,6 +82,7 @@ class _LyricsPageState extends State<LyricsPage> {
         _keys = List.generate(lyrics?.lines.length ?? 0, (_) => GlobalKey());
         _loading = false;
       });
+      _translate();
       // Morceau reconnu avec sa position : le défilement démarre tout seul.
       final offset = widget.song.startOffset;
       final since = widget.song.recognizedAt;
@@ -87,6 +101,58 @@ class _LyricsPageState extends State<LyricsPage> {
         _loading = false;
       });
     }
+  }
+
+  /// (Re)traduit les paroles affichées dans la langue choisie.
+  Future<void> _translate() async {
+    final run = ++_translationRun;
+    final lyrics = _lyrics;
+    final target = _target;
+    setState(() {
+      _translated = List.filled(lyrics?.lines.length ?? 0, '');
+      _translation = null;
+    });
+    if (lyrics == null ||
+        target == null ||
+        lyrics.language == LyricsLanguage.other) {
+      return;
+    }
+    // Une autre langue choisie ou la page fermée : ce travail est périmé.
+    bool current() => mounted && run == _translationRun;
+    void show(_Translation state) {
+      if (current()) setState(() => _translation = state);
+    }
+
+    final translator = widget.services.translator;
+    try {
+      show(_Translation.running);
+      await translator.prepare(
+        lyrics.language,
+        target,
+        onDownload: () => show(_Translation.downloading),
+      );
+      if (!current()) return;
+      show(_Translation.running);
+      final lines = [for (final l in lyrics.lines) l.text];
+      await for (final (i, text) in translator.translate(
+        lines,
+        lyrics.language,
+        target,
+      )) {
+        if (!current()) return;
+        setState(() => _translated[i] = text);
+      }
+      show(_Translation.done);
+    } catch (e) {
+      debugPrint('Translation failed: $e');
+      show(_Translation.failed);
+    }
+  }
+
+  void _chooseTarget(TranslationTarget? target) {
+    widget.services.library.translationCode = target?.code;
+    _target = target;
+    _translate();
   }
 
   void _play() {
@@ -147,15 +213,17 @@ class _LyricsPageState extends State<LyricsPage> {
   };
 
   void _copy() {
-    final text = _lyrics!.lines
-        .map(
-          (l) => [
-            if (_showText) l.text,
-            if (_showReading && l.reading.isNotEmpty) l.reading,
-            if (_showTranslation && l.translation.isNotEmpty) l.translation,
-          ].join('\n'),
-        )
-        .join('\n\n');
+    final lines = _lyrics!.lines;
+    final text = [
+      for (var i = 0; i < lines.length; i++)
+        [
+          if (_showText) lines[i].text,
+          if (_showReading && lines[i].reading.isNotEmpty) lines[i].reading,
+          if (_showTranslation && lines[i].translation.isNotEmpty)
+            lines[i].translation,
+          if (_translated[i].isNotEmpty) _translated[i],
+        ].join('\n'),
+    ].join('\n\n');
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(
       context,
@@ -276,6 +344,13 @@ class _LyricsPageState extends State<LyricsPage> {
                   _showTranslation,
                   (v) => setState(() => _showTranslation = v),
                 ),
+              if (lyrics.language != LyricsLanguage.other)
+                for (final target in TranslationTarget.values)
+                  chip(
+                    target.label,
+                    _target == target,
+                    (v) => _chooseTarget(v ? target : null),
+                  ),
             ],
           ),
         ),
@@ -293,9 +368,31 @@ class _LyricsPageState extends State<LyricsPage> {
                     if (lyrics.language == LyricsLanguage.japanese &&
                         lyrics.lines.any((l) => hasUnreadKanji(l.reading)))
                       'some kanji have no romaji',
+                    // Google demande que ses traductions soient signalées.
+                    if (_translation == _Translation.downloading)
+                      'downloading the translation model (once, about 30 MB)…',
+                    if (_translation == _Translation.running) 'translating…',
+                    if (_translation == _Translation.done)
+                      'translated by Google, on this phone',
                   ].join(' · '),
                   style: TextStyle(fontSize: 12, color: colors.outline),
                 ),
+                if (_translation == _Translation.failed)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Translation failed. The first time, the phone '
+                          'must be online.',
+                          style: TextStyle(fontSize: 12, color: colors.error),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _translate,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 for (var i = 0; i < lyrics.lines.length; i++)
                   _buildLine(i, lyrics.lines[i], colors),
               ],
@@ -346,6 +443,15 @@ class _LyricsPageState extends State<LyricsPage> {
                 style: TextStyle(
                   fontSize: 14 * _scale,
                   color: colors.onSurfaceVariant,
+                ),
+              ),
+            if (_translated[i].isNotEmpty)
+              Text(
+                _translated[i],
+                style: TextStyle(
+                  fontSize: 14 * _scale,
+                  fontStyle: FontStyle.italic,
+                  color: colors.secondary,
                 ),
               ),
           ],
